@@ -62,7 +62,7 @@ try {
             $binaries = $configuredBinary ? [$configuredBinary] : ['/usr/local/bin/magick', '/usr/bin/magick', '/usr/local/bin/convert', '/usr/bin/convert'];
             foreach ($binaries as $binary) {
                 if ($binary !== '' && is_executable($binary)) {
-                    $process = @proc_open([$binary, $sourcePath . '[0]', '-auto-orient', '-thumbnail', '4096x4096>', '-quality', '90', 'jpeg:' . $temporaryPath], $descriptors, $pipes);
+                    $process = @proc_open([$binary, $sourcePath . '[0]', '-auto-orient', '-thumbnail', '1600x1600>', '-quality', '82', 'jpeg:' . $temporaryPath], $descriptors, $pipes);
                     break;
                 }
             }
@@ -71,7 +71,7 @@ try {
             $binaries = $configuredBinary ? [$configuredBinary] : ['/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg'];
             foreach ($binaries as $binary) {
                 if ($binary !== '' && is_executable($binary)) {
-                    $process = @proc_open([$binary, '-v', 'error', '-ss', '0', '-i', $sourcePath, '-frames:v', '1', '-vf', 'scale=1600:1600:force_original_aspect_ratio=decrease', '-c:v', 'mjpeg', '-q:v', '3', '-y', $temporaryPath], $descriptors, $pipes);
+                    $process = @proc_open([$binary, '-v', 'error', '-threads', '1', '-ss', '0', '-i', $sourcePath, '-frames:v', '1', '-vf', 'scale=640:640:force_original_aspect_ratio=decrease', '-c:v', 'mjpeg', '-q:v', '5', '-y', $temporaryPath], $descriptors, $pipes);
                     break;
                 }
             }
@@ -79,10 +79,34 @@ try {
 
         if (is_resource($process)) {
             fclose($pipes[0]);
-            $exitCode = proc_close($process);
+            $exitCode = null;
+            while (true) {
+                $status = proc_get_status($process);
+                if (!$status['running']) {
+                    $exitCode = $status['exitcode'];
+                    break;
+                }
+                if (connection_aborted() || connection_status() !== CONNECTION_NORMAL) {
+                    proc_terminate($process);
+                    usleep(100000);
+                    $status = proc_get_status($process);
+                    if ($status['running']) {
+                        proc_terminate($process, 9);
+                    }
+                    proc_close($process);
+                    @unlink($temporaryPath);
+                    exit;
+                }
+                usleep(100000);
+            }
+            proc_close($process);
+            if (!is_int($exitCode) || $exitCode < 0) {
+                $exitCode = 1;
+            }
         } else {
             $exitCode = 1;
         }
+
         if ($exitCode !== 0 || !is_file($temporaryPath) || filesize($temporaryPath) === 0) {
             @unlink($temporaryPath);
             http_response_code(503);
