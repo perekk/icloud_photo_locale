@@ -16,6 +16,9 @@ $limit = filter_input(INPUT_GET, 'limit', FILTER_VALIDATE_INT);
 $offset = max(0, $offset === false || $offset === null ? 0 : $offset);
 $limit = min(100, max(1, $limit === false || $limit === null ? 50 : $limit));
 $items = [];
+$imageIndex = [];
+$videoIndex = [];
+$pairedVideoIndexes = [];
 
 try {
     $iterator = new RecursiveIteratorIterator(
@@ -48,14 +51,23 @@ try {
             'name' => $file->getFilename(),
             'timestamp' => $file->getMTime(),
             'type' => is_video_extension($extension) ? 'video' : 'image',
+            'extension' => $extension,
             'mime' => photo_mime_type($extension),
             'url' => $url,
             'fullUrl' => $url,
         ];
-        if (in_array($extension, ['heic', 'heif'], true)) {
-            $item['previewUrl'] = 'thumbnail.php?path=' . rawurlencode($relative);
-        }
+        $index = count($items);
         $items[] = $item;
+
+        $directory = strtolower(dirname($relative));
+        $stem = strtolower(pathinfo($file->getFilename(), PATHINFO_FILENAME));
+        if (in_array($extension, ['heic', 'heif'], true)) {
+            $imageIndex[$directory . '/' . $stem] = $index;
+        } elseif ($extension === 'mov') {
+            // iPhone Live Photo video companions commonly use the _HEVC suffix.
+            $videoStem = preg_replace('/_hevc$/i', '', $stem);
+            $videoIndex[$directory . '/' . $videoStem] = $index;
+        }
     }
 } catch (Throwable $exception) {
     http_response_code(500);
@@ -63,6 +75,23 @@ try {
     exit;
 }
 
+foreach ($items as $index => &$item) {
+    if (in_array($item['extension'], ['heic', 'heif'], true)) {
+        $item['previewUrl'] = 'thumbnail.php?path=' . rawurlencode($item['path']);
+        $key = strtolower(dirname($item['path'])) . '/' . strtolower(pathinfo($item['name'], PATHINFO_FILENAME));
+        if (isset($videoIndex[$key])) {
+            $videoIndexForImage = $videoIndex[$key];
+            $item['liveVideoUrl'] = $items[$videoIndexForImage]['url'];
+            $item['liveVideoName'] = $items[$videoIndexForImage]['name'];
+            $pairedVideoIndexes[$videoIndexForImage] = true;
+        }
+    } elseif ($item['type'] === 'video') {
+        $item['previewUrl'] = 'thumbnail.php?path=' . rawurlencode($item['path']);
+    }
+}
+unset($item);
+
+$items = array_values(array_filter($items, static fn(array $item, int $index): bool => !isset($pairedVideoIndexes[$index]), ARRAY_FILTER_USE_BOTH));
 usort($items, static function (array $a, array $b): int {
     return strcmp($b['date'], $a['date'])
         ?: ($b['timestamp'] <=> $a['timestamp'])

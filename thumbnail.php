@@ -20,9 +20,12 @@ if ($photo === null) {
     exit('File non trovato o percorso non valido.');
 }
 
-if (!in_array($photo['extension'], ['heic', 'heif'], true)) {
+$extension = $photo['extension'];
+$isHeic = in_array($extension, ['heic', 'heif'], true);
+$isVideo = in_array($extension, ['mp4', 'mov', 'm4v', 'avi', 'mkv', 'webm', '3gp'], true);
+if (!$isHeic && !$isVideo) {
     http_response_code(415);
-    exit('Anteprima disponibile solo per file HEIC/HEIF.');
+    exit('Anteprima non supportata per questo tipo di file.');
 }
 
 $sourcePath = $photo['path'];
@@ -33,33 +36,10 @@ if (!is_dir($cacheDirectory) && !@mkdir($cacheDirectory, 0700, true) && !is_dir(
     exit('Impossibile creare la cache delle anteprime.');
 }
 @chmod($cacheDirectory, 0700);
-
 $cacheKey = hash('sha256', $sourcePath . '|' . (string) filemtime($sourcePath) . '|' . (string) filesize($sourcePath));
 $cachedPath = $cacheDirectory . DIRECTORY_SEPARATOR . $cacheKey . '.jpg';
 
 if (!is_file($cachedPath)) {
-    $configuredBinary = getenv('HEIC_CONVERT_BIN');
-    $candidates = $configuredBinary ? [$configuredBinary] : [
-        '/usr/local/bin/magick',
-        '/usr/bin/magick',
-        '/usr/local/bin/convert',
-        '/usr/bin/convert',
-        'magick',
-        'convert',
-    ];
-    $binary = null;
-    foreach ($candidates as $candidate) {
-        if ($candidate !== '' && (str_contains($candidate, DIRECTORY_SEPARATOR) ? is_executable($candidate) : $candidate === 'magick' || $candidate === 'convert')) {
-            $binary = $candidate;
-            break;
-        }
-    }
-
-    if ($binary === null || !function_exists('proc_open')) {
-        http_response_code(503);
-        exit('Per le anteprime HEIC installa ImageMagick con supporto HEIC oppure imposta HEIC_CONVERT_BIN.');
-    }
-
     $temporaryPath = tempnam($cacheDirectory, '.preview-');
     if ($temporaryPath === false) {
         http_response_code(500);
@@ -71,11 +51,36 @@ if (!is_file($cachedPath)) {
         1 => ['file', '/dev/null', 'a'],
         2 => ['file', '/dev/null', 'a'],
     ];
-    $process = @proc_open(
-        [$binary, $sourcePath . '[0]', '-auto-orient', '-thumbnail', '1600x1600>', '-quality', '84', 'jpeg:' . $temporaryPath],
-        $descriptors,
-        $pipes
-    );
+    $process = false;
+
+    if ($isHeic) {
+        $configuredBinary = getenv('HEIC_CONVERT_BIN');
+        $candidates = $configuredBinary ? [$configuredBinary] : ['/usr/local/bin/magick', '/usr/bin/magick', '/usr/local/bin/convert', '/usr/bin/convert'];
+        foreach ($candidates as $binary) {
+            if ($binary !== '' && is_executable($binary)) {
+                $process = @proc_open(
+                    [$binary, $sourcePath . '[0]', '-auto-orient', '-thumbnail', '4096x4096>', '-quality', '90', 'jpeg:' . $temporaryPath],
+                    $descriptors,
+                    $pipes
+                );
+                break;
+            }
+        }
+    } else {
+        $configuredBinary = getenv('FFMPEG_BIN');
+        $candidates = $configuredBinary ? [$configuredBinary] : ['/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg'];
+        foreach ($candidates as $binary) {
+            if ($binary !== '' && is_executable($binary)) {
+                $process = @proc_open(
+                    [$binary, '-v', 'error', '-ss', '0', '-i', $sourcePath, '-frames:v', '1', '-vf', 'scale=1600:1600:force_original_aspect_ratio=decrease', '-q:v', '3', '-y', $temporaryPath],
+                    $descriptors,
+                    $pipes
+                );
+                break;
+            }
+        }
+    }
+
     if (is_resource($process)) {
         fclose($pipes[0]);
         $exitCode = proc_close($process);
@@ -85,8 +90,10 @@ if (!is_file($cachedPath)) {
 
     if ($exitCode !== 0 || !is_file($temporaryPath) || filesize($temporaryPath) === 0) {
         @unlink($temporaryPath);
-        http_response_code(415);
-        exit('Conversione HEIC non riuscita: verifica il supporto HEIC di ImageMagick.');
+        http_response_code(503);
+        exit($isHeic
+            ? 'Conversione HEIC non riuscita: verifica il supporto HEIC di ImageMagick.'
+            : 'Anteprima video non disponibile: installa ffmpeg e verifica il supporto del codec.');
     }
 
     @chmod($temporaryPath, 0600);
