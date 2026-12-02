@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/media_helpers.php';
 require_once __DIR__ . '/media_catalog.php';
 
+$requestStarted = hrtime(true);
 if (!photo_root_is_ready()) {
     http_response_code(500);
     exit('Cartella foto non configurata.');
@@ -36,6 +37,8 @@ if (!is_dir($directory) && !@mkdir($directory, 0700, true) && !is_dir($directory
 @chmod($directory, 0700);
 $cacheKey = hash('sha256', $sourcePath . '|' . (string) filemtime($sourcePath) . '|' . (string) filesize($sourcePath));
 $cachedPath = $directory . DIRECTORY_SEPARATOR . $cacheKey . '.jpg';
+$cacheHitAtStart = is_file($cachedPath);
+$conversionMs = 0.0;
 $lock = @fopen($cachedPath . '.lock', 'c');
 if (is_resource($lock)) {
     flock($lock, LOCK_EX);
@@ -43,6 +46,7 @@ if (is_resource($lock)) {
 
 try {
     if (!is_file($cachedPath)) {
+        $conversionStarted = hrtime(true);
         $temporaryBase = tempnam($directory, '.preview-');
         if ($temporaryBase === false) {
             http_response_code(500);
@@ -106,6 +110,7 @@ try {
         } else {
             $exitCode = 1;
         }
+        $conversionMs = (hrtime(true) - $conversionStarted) / 1e6;
 
         if ($exitCode !== 0 || !is_file($temporaryPath) || filesize($temporaryPath) === 0) {
             @unlink($temporaryPath);
@@ -123,9 +128,14 @@ try {
         }
     }
 
+    $totalMs = (hrtime(true) - $requestStarted) / 1e6;
     header('Content-Type: image/jpeg');
     header('X-Content-Type-Options: nosniff');
     header('Cache-Control: private, max-age=86400');
+    header(sprintf('Server-Timing: cache;desc="%s", convert;dur=%.1f, total;dur=%.1f', $cacheHitAtStart ? 'HIT' : 'MISS', $conversionMs, $totalMs));
+    if (getenv('PHOTO_PERF_LOG') === '1') {
+        error_log(sprintf('[photo-perf] thumbnail type=%s cache=%s convert=%.1fms total=%.1fms file=%s', $isHeic ? 'heic' : 'video', $cacheHitAtStart ? 'HIT' : 'MISS', $conversionMs, $totalMs, basename($sourcePath)));
+    }
     header('Content-Length: ' . (string) filesize($cachedPath));
     readfile($cachedPath);
 } finally {

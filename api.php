@@ -3,6 +3,8 @@
 declare(strict_types=1);
 require_once __DIR__ . '/media_catalog.php';
 
+$requestStarted = hrtime(true);
+$catalogStarted = $requestStarted;
 header('Content-Type: application/json; charset=utf-8');
 header('X-Content-Type-Options: nosniff');
 
@@ -30,6 +32,7 @@ try {
     echo json_encode(['error' => $exception->getMessage()]);
     exit;
 }
+$catalogMs = (hrtime(true) - $catalogStarted) / 1e6;
 
 $yearMonths = [];
 foreach ($allItems as $item) {
@@ -41,10 +44,16 @@ $items = $month === null
     ? $allItems
     : array_values(array_filter($allItems, static fn(array $item): bool => str_starts_with($item['date'], $month)));
 $total = count($items);
-echo json_encode([
+$payload = json_encode([
     'items' => array_slice($items, $offset, $limit),
     'total' => $total,
     'nextOffset' => min($offset + $limit, $total),
     'hasMore' => $offset + $limit < $total,
     'yearMonths' => $month === null ? $yearMonths : null,
 ], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+$totalMs = (hrtime(true) - $requestStarted) / 1e6;
+header(sprintf('Server-Timing: catalog;dur=%.1f, response;dur=%.1f', $catalogMs, $totalMs));
+if (getenv('PHOTO_PERF_LOG') === '1') {
+    error_log(sprintf('[photo-perf] api month=%s offset=%d count=%d total=%d catalog=%.1fms total=%.1fms', $month ?? 'all', $offset, min($limit, max(0, $total - $offset)), $total, $catalogMs, $totalMs));
+}
+echo $payload;
