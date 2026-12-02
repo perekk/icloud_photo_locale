@@ -36,64 +36,77 @@ if (!is_dir($directory) && !@mkdir($directory, 0700, true) && !is_dir($directory
 @chmod($directory, 0700);
 $cacheKey = hash('sha256', $sourcePath . '|' . (string) filemtime($sourcePath) . '|' . (string) filesize($sourcePath));
 $cachedPath = $directory . DIRECTORY_SEPARATOR . $cacheKey . '.jpg';
-
-if (!is_file($cachedPath)) {
-    $temporaryPath = tempnam($directory, '.preview-');
-    if ($temporaryPath === false) {
-        http_response_code(500);
-        exit('Impossibile preparare la cache delle anteprime.');
-    }
-    $descriptors = [
-        0 => ['pipe', 'r'],
-        1 => ['file', '/dev/null', 'a'],
-        2 => ['file', '/dev/null', 'a'],
-    ];
-    $process = false;
-
-    if ($isHeic) {
-        $configuredBinary = getenv('HEIC_CONVERT_BIN');
-        $binaries = $configuredBinary ? [$configuredBinary] : ['/usr/local/bin/magick', '/usr/bin/magick', '/usr/local/bin/convert', '/usr/bin/convert'];
-        foreach ($binaries as $binary) {
-            if ($binary !== '' && is_executable($binary)) {
-                $process = @proc_open([$binary, $sourcePath . '[0]', '-auto-orient', '-thumbnail', '4096x4096>', '-quality', '90', 'jpeg:' . $temporaryPath], $descriptors, $pipes);
-                break;
-            }
-        }
-    } else {
-        $configuredBinary = getenv('FFMPEG_BIN');
-        $binaries = $configuredBinary ? [$configuredBinary] : ['/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg'];
-        foreach ($binaries as $binary) {
-            if ($binary !== '' && is_executable($binary)) {
-                $process = @proc_open([$binary, '-v', 'error', '-ss', '0', '-i', $sourcePath, '-frames:v', '1', '-vf', 'scale=1600:1600:force_original_aspect_ratio=decrease', '-q:v', '3', '-f', 'image2', '-y', $temporaryPath], $descriptors, $pipes);
-                break;
-            }
-        }
-    }
-
-    if (is_resource($process)) {
-        fclose($pipes[0]);
-        $exitCode = proc_close($process);
-    } else {
-        $exitCode = 1;
-    }
-    if ($exitCode !== 0 || !is_file($temporaryPath) || filesize($temporaryPath) === 0) {
-        @unlink($temporaryPath);
-        http_response_code(503);
-        exit($isHeic ? 'Conversione HEIC non riuscita: verifica il supporto HEIC di ImageMagick.' : 'Anteprima video non disponibile: installa ffmpeg e verifica il codec.');
-    }
-
-    @chmod($temporaryPath, 0600);
-    if (!@rename($temporaryPath, $cachedPath)) {
-        @unlink($temporaryPath);
-        if (!is_file($cachedPath)) {
-            http_response_code(500);
-            exit('Impossibile salvare l’anteprima.');
-        }
-    }
+$lock = @fopen($cachedPath . '.lock', 'c');
+if (is_resource($lock)) {
+    flock($lock, LOCK_EX);
 }
 
-header('Content-Type: image/jpeg');
-header('X-Content-Type-Options: nosniff');
-header('Cache-Control: private, max-age=86400');
-header('Content-Length: ' . (string) filesize($cachedPath));
-readfile($cachedPath);
+try {
+    if (!is_file($cachedPath)) {
+        $temporaryBase = tempnam($directory, '.preview-');
+        if ($temporaryBase === false) {
+            http_response_code(500);
+            exit('Impossibile preparare la cache delle anteprime.');
+        }
+        @unlink($temporaryBase);
+        $temporaryPath = $temporaryBase . '.jpg';
+        $descriptors = [
+            0 => ['pipe', 'r'],
+            1 => ['file', '/dev/null', 'a'],
+            2 => ['file', '/dev/null', 'a'],
+        ];
+        $process = false;
+
+        if ($isHeic) {
+            $configuredBinary = getenv('HEIC_CONVERT_BIN');
+            $binaries = $configuredBinary ? [$configuredBinary] : ['/usr/local/bin/magick', '/usr/bin/magick', '/usr/local/bin/convert', '/usr/bin/convert'];
+            foreach ($binaries as $binary) {
+                if ($binary !== '' && is_executable($binary)) {
+                    $process = @proc_open([$binary, $sourcePath . '[0]', '-auto-orient', '-thumbnail', '4096x4096>', '-quality', '90', 'jpeg:' . $temporaryPath], $descriptors, $pipes);
+                    break;
+                }
+            }
+        } else {
+            $configuredBinary = getenv('FFMPEG_BIN');
+            $binaries = $configuredBinary ? [$configuredBinary] : ['/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg'];
+            foreach ($binaries as $binary) {
+                if ($binary !== '' && is_executable($binary)) {
+                    $process = @proc_open([$binary, '-v', 'error', '-ss', '0', '-i', $sourcePath, '-frames:v', '1', '-vf', 'scale=1600:1600:force_original_aspect_ratio=decrease', '-c:v', 'mjpeg', '-q:v', '3', '-y', $temporaryPath], $descriptors, $pipes);
+                    break;
+                }
+            }
+        }
+
+        if (is_resource($process)) {
+            fclose($pipes[0]);
+            $exitCode = proc_close($process);
+        } else {
+            $exitCode = 1;
+        }
+        if ($exitCode !== 0 || !is_file($temporaryPath) || filesize($temporaryPath) === 0) {
+            @unlink($temporaryPath);
+            http_response_code(503);
+            exit($isHeic ? 'Conversione HEIC non riuscita: verifica il supporto HEIC di ImageMagick.' : 'Anteprima video non disponibile: installa ffmpeg e verifica il codec.');
+        }
+
+        @chmod($temporaryPath, 0600);
+        if (!@rename($temporaryPath, $cachedPath)) {
+            @unlink($temporaryPath);
+            if (!is_file($cachedPath)) {
+                http_response_code(500);
+                exit('Impossibile salvare l’anteprima.');
+            }
+        }
+    }
+
+    header('Content-Type: image/jpeg');
+    header('X-Content-Type-Options: nosniff');
+    header('Cache-Control: private, max-age=86400');
+    header('Content-Length: ' . (string) filesize($cachedPath));
+    readfile($cachedPath);
+} finally {
+    if (is_resource($lock)) {
+        flock($lock, LOCK_UN);
+        fclose($lock);
+    }
+}
