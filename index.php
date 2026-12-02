@@ -43,8 +43,8 @@ $ready = photo_root_is_ready();
     .metadata-row { padding:12px 0; border-top:1px solid #ecebe6 }
     .metadata-row dt { margin:0 0 3px; color:var(--muted); font-size:11px; font-weight:700; letter-spacing:.07em; text-transform:uppercase }
     .metadata-row dd { margin:0; overflow-wrap:anywhere; font-size:14px }
-    .map-link { display:inline-flex; margin-top:8px; color:var(--accent); font-weight:650; text-decoration:none }
-    .map-link:hover { text-decoration:underline }
+    .map-frame { display:block; width:100%; height:210px; margin-top:10px; border:0; border-radius:12px; background:#e9e7e1 }
+    .map-coordinates { margin:7px 0 0; color:var(--muted); font-size:12px }
     @media(max-width:760px) {
       main { padding:20px 12px 40px }
       .grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px }
@@ -55,6 +55,7 @@ $ready = photo_root_is_ready();
       .viewer-stage { flex:0 0 min(48dvh,420px); min-height:180px; padding:14px }
       .viewer-stage img,.viewer-stage video { max-height:100%; }
       .viewer-info { padding:22px 20px; }
+      .map-frame { height:190px }
     }
     @media(prefers-reduced-motion:no-preference) { .item img { transition:transform .25s ease } .item:hover img { transform:scale(1.035) } }
   </style>
@@ -84,6 +85,7 @@ $ready = photo_root_is_ready();
   if (!ready) return;
   const timeline = document.getElementById('timeline');
   const notice = document.getElementById('notice');
+  const sentinel = document.getElementById('sentinel');
   const viewer = document.getElementById('viewer');
   const viewerStage = document.getElementById('viewer-stage');
   const viewerTitle = document.getElementById('viewer-title');
@@ -112,6 +114,37 @@ $ready = photo_root_is_ready();
     metadataList.append(row);
   }
 
+  function addMap(latitude, longitude) {
+    const row = document.createElement('div');
+    row.className = 'metadata-row';
+    const term = document.createElement('dt');
+    term.textContent = 'Posizione';
+    const detail = document.createElement('dd');
+    const lat = Number(latitude);
+    const lon = Number(longitude);
+    const span = 0.012;
+    const south = Math.max(-90, lat - span);
+    const north = Math.min(90, lat + span);
+    const west = Math.max(-180, lon - span);
+    const east = Math.min(180, lon + span);
+    const mapUrl = new URL('https://www.openstreetmap.org/export/embed.html');
+    mapUrl.searchParams.set('bbox', `${west},${south},${east},${north}`);
+    mapUrl.searchParams.set('layer', 'mapnik');
+    mapUrl.searchParams.set('marker', `${lat},${lon}`);
+    const frame = document.createElement('iframe');
+    frame.className = 'map-frame';
+    frame.title = `Mappa della posizione ${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+    frame.loading = 'lazy';
+    frame.referrerPolicy = 'no-referrer';
+    frame.src = mapUrl.toString();
+    const coordinates = document.createElement('p');
+    coordinates.className = 'map-coordinates';
+    coordinates.textContent = `${lat.toFixed(6)}, ${lon.toFixed(6)}`;
+    detail.append(frame, coordinates);
+    row.append(term, detail);
+    metadataList.append(row);
+  }
+
   function showMetadata(data) {
     metadataList.replaceChildren();
     addMetadata('Scattata il', formatDate(data.captured));
@@ -125,19 +158,7 @@ $ready = photo_root_is_ready();
     addMetadata('Sensibilità', data.iso);
     addMetadata('Lunghezza focale', data.focalLength);
     addMetadata('Dimensione file', formatSize(data.size));
-    if (data.latitude !== null && data.longitude !== null) {
-      addMetadata('Posizione', `${Number(data.latitude).toFixed(6)}, ${Number(data.longitude).toFixed(6)}`);
-      const row = document.createElement('div');
-      row.className = 'metadata-row';
-      const link = document.createElement('a');
-      link.className = 'map-link';
-      link.href = data.mapUrl;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      link.textContent = 'Apri la posizione in OpenStreetMap ↗';
-      row.append(link);
-      metadataList.append(row);
-    }
+    if (data.latitude !== null && data.longitude !== null) addMap(data.latitude, data.longitude);
     if (!data.metadataAvailable) {
       metadataStatus.textContent = 'Per i metadati EXIF installa ExifTool. Sono mostrate le informazioni disponibili dal file.';
     } else if (metadataList.childElementCount === 0) {
@@ -205,7 +226,9 @@ $ready = photo_root_is_ready();
         media.src = item.previewUrl;
         media.onerror = () => {
           media.onerror = null;
-          media.src = item.url;
+          media.classList.add('preview-unavailable');
+          media.removeAttribute('src');
+          media.alt = `Anteprima non disponibile: ${item.name}`;
         };
       } else {
         media.src = item.url;
@@ -230,6 +253,7 @@ $ready = photo_root_is_ready();
   async function loadMore() {
     if (loading || finished) return;
     loading = true;
+    let loadedSuccessfully = false;
     try {
       const response = await fetch(`api.php?offset=${offset}&limit=50`);
       const data = await response.json();
@@ -237,6 +261,7 @@ $ready = photo_root_is_ready();
       data.items.forEach(render);
       offset = data.nextOffset;
       finished = !data.hasMore;
+      loadedSuccessfully = true;
       if (offset === 0 && finished) {
         notice.textContent = 'Nessuna foto o video trovata nelle cartelle aaaa/mm/gg.';
         notice.className = 'empty';
@@ -248,13 +273,18 @@ $ready = photo_root_is_ready();
       notice.className = 'error';
     } finally {
       loading = false;
+      // Keep paging while the sentinel is within the prefetch area. Image/HEIC
+      // loads are independent and are never awaited before requesting the next page.
+      if (loadedSuccessfully && !finished && sentinel.getBoundingClientRect().top <= window.innerHeight + 1400) {
+        window.setTimeout(loadMore, 0);
+      }
     }
   }
 
   const observer = new IntersectionObserver(entries => {
     if (entries.some(entry => entry.isIntersecting)) loadMore();
-  }, { rootMargin:'700px' });
-  observer.observe(document.getElementById('sentinel'));
+  }, { rootMargin:'1400px 0px' });
+  observer.observe(sentinel);
 })();
 </script>
 </body>

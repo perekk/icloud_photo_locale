@@ -94,11 +94,6 @@ $result = [
     'focalLength' => isset($metadata['FocalLength']) ? $metadata['FocalLength'] . ' mm' : null,
     'latitude' => $hasLocation ? $latitude : null,
     'longitude' => $hasLocation ? $longitude : null,
-    'mapUrl' => $hasLocation
-        ? 'https://www.openstreetmap.org/?mlat=' . rawurlencode((string) $latitude)
-            . '&mlon=' . rawurlencode((string) $longitude)
-            . '#map=16/' . rawurlencode((string) $latitude) . '/' . rawurlencode((string) $longitude)
-        : null,
     'metadataAvailable' => $binary !== null,
 ];
 
