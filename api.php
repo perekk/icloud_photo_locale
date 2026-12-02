@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 require_once __DIR__ . '/config.php';
 header('Content-Type: application/json; charset=utf-8');
@@ -30,7 +31,6 @@ try {
         }
 
         $relative = str_replace(DIRECTORY_SEPARATOR, '/', substr($file->getPathname(), strlen(PHOTO_ROOT) + 1));
-        // La data viene ricavata dai primi tre livelli della struttura YYYY/MM/DD.
         if (!preg_match('~^(\d{4})/(\d{2})/(\d{2})/~', $relative, $matches)) {
             continue;
         }
@@ -41,15 +41,21 @@ try {
             continue;
         }
 
-        $items[] = [
+        $url = 'media.php?path=' . rawurlencode($relative);
+        $item = [
             'path' => $relative,
             'date' => sprintf('%04d-%02d-%02d', $year, $month, $day),
             'name' => $file->getFilename(),
             'timestamp' => $file->getMTime(),
             'type' => is_video_extension($extension) ? 'video' : 'image',
             'mime' => photo_mime_type($extension),
-            'url' => 'media.php?path=' . rawurlencode($relative),
+            'url' => $url,
+            'fullUrl' => $url,
         ];
+        if (in_array($extension, ['heic', 'heif'], true)) {
+            $item['previewUrl'] = 'thumbnail.php?path=' . rawurlencode($relative);
+        }
+        $items[] = $item;
     }
 } catch (Throwable $exception) {
     http_response_code(500);
@@ -57,7 +63,6 @@ try {
     exit;
 }
 
-// Ordine cronologico decrescente: giorno indicato dalle cartelle, poi data file e nome.
 usort($items, static function (array $a, array $b): int {
     return strcmp($b['date'], $a['date'])
         ?: ($b['timestamp'] <=> $a['timestamp'])
