@@ -1,32 +1,30 @@
 # Le mie foto — galleria locale in PHP
 
-Una piccola galleria web per sfogliare foto e video conservati sul proprio computer. La cartella viene letta ricorsivamente; la data è ricavata dai primi tre livelli del percorso (`AAAA/MM/GG`) e gli elementi sono mostrati dal più recente al meno recente. La pagina carica progressivamente i contenuti mentre si scorre.
+Galleria web locale per foto e video in una struttura `AAAA/MM/GG`.
 
 ## Requisiti
 
-- PHP 8.0 o successivo (non servono librerie o database).
-- La cartella dei media deve essere accessibile in lettura all'utente che esegue PHP.
+- PHP 8.0 o successivo e accesso in lettura alla cartella media.
+- ImageMagick con supporto HEIC/HEIF per generare anteprime HEIC.
+- FFmpeg per le anteprime video; il supporto codec dipende dalla build di FFmpeg.
+- ExifTool facoltativo per i metadati EXIF e GPS.
 
 ## Avvio rapido
 
-Dalla directory del progetto, con la cartella foto predefinita `~/foto`:
-
-```bash
-php -S 127.0.0.1:8000
-```
-
-Apri <http://127.0.0.1:8000>. Per scegliere un'altra cartella:
-
-```bash
+```sh
 PHOTO_ROOT=/percorso/assoluto/alle/foto php -S 127.0.0.1:8000
 ```
 
-La galleria riconosce i file immagine JPEG, PNG, GIF, WebP, HEIC/HEIF, AVIF, BMP e TIFF, oltre ai video MP4, MOV, M4V, AVI, MKV, WebM e 3GP. I video supportano le richieste HTTP Range, necessarie per la riproduzione e la ricerca temporale nel browser.
+La galleria riconosce immagini JPEG, PNG, GIF, WebP, HEIC/HEIF, AVIF, BMP e TIFF, oltre ai video MP4, MOV, M4V, AVI, MKV, WebM e 3GP. I file vengono ordinati in base alla data della cartella e poi all’ultima modifica.
 
-## Note
+## Archivio e Live Photo
 
-- Esempio di struttura supportata: `~/foto/2026/08/20/IMG_1234.HEIC`.
-- Gli elementi vengono raggruppati per giorno e ordinati per data della cartella (decrescente), poi per ultima modifica del file (decrescente) e nome. Il browser non legge i metadati EXIF: all'interno di un giorno, se vuoi l'ordine di scatto più preciso, usa nomi che riflettano l'ora di acquisizione o conserva date di modifica affidabili.
-- `api.php` scansiona la cartella a ogni richiesta di pagina. È semplice e non richiede un indice persistente; con archivi molto grandi può essere utile aggiungere una cache o un indice.
-- Per uso in rete, configura il server web con accesso autenticato e HTTPS. La galleria è pensata per un uso personale/fidato e non fornisce autenticazione.
-- Mantieni la cartella dei media fuori dalla document root: i file vengono serviti tramite `media.php`, che limita l'accesso alla cartella configurata.
+La navigazione laterale elenca gli anni e i mesi trovati; selezionando un mese vengono caricate le relative foto e la pagina scorre fino a quel mese. Una coppia HEIC/MOV con lo stesso nome base nella stessa cartella viene mostrata come una sola Live Photo; il video viene riprodotto al passaggio del puntatore o quando la tessera riceve il focus. La stessa interazione è disponibile nel riquadro di visualizzazione.
+
+## Cache
+
+La scansione dell’archivio viene memorizzata per cinque minuti in `.photo-cache/catalog.json`; le anteprime HEIC e video vengono convertite al primo accesso e conservate in `.photo-cache/thumbnails/`. I file sorgente non vengono modificati. La cache si aggiorna automaticamente dopo cinque minuti; per forzare l’aggiornamento elimina `.photo-cache/catalog.json` e ricarica la pagina.
+
+È stata scelta una cache a file invece di SQLite: per questo progetto evita una dipendenza/estensione aggiuntiva, offre lookup semplici e permette di rigenerare il catalogo se cancellato. La directory deve essere scrivibile dall’utente PHP. In Apache il file `.htaccess` incluso nega l’accesso diretto. Se usi Nginx o un server diverso, configura un blocco equivalente per `/.photo-cache/`; non esporre questa directory tramite HTTP. Mantieni la cartella media fuori dalla document root.
+
+Il server PHP integrato è utile per sviluppo locale; per l’uso in rete configura autenticazione e HTTPS: l’applicazione non fornisce autenticazione.
