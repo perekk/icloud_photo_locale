@@ -51,14 +51,16 @@ if ($around !== null) {
             break;
         }
     }
+    $total = count($allItems);
     if ($anchorOffset === null) {
         $startOffset = 0;
         $items = [];
     } else {
-        $startOffset = max(0, $anchorOffset - intdiv($limit, 2));
+        // Catalog order is newest first. Put the start of the selected month
+        // inside the returned page so the client can scroll exactly to it.
+        $startOffset = max(0, $anchorOffset - intdiv($limit, 3));
         $items = array_slice($allItems, $startOffset, $limit);
     }
-    $total = count($allItems);
 } else {
     $filteredItems = $month === null
         ? $allItems
