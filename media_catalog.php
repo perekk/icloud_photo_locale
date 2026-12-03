@@ -8,7 +8,7 @@ function photo_cache_directory(): string
     return __DIR__ . DIRECTORY_SEPARATOR . '.photo-cache';
 }
 
-function photo_catalog(int $ttl = 300): array
+function photo_catalog(int $ttl = 300000000): array
 {
     $directory = photo_cache_directory();
     if (!is_dir($directory) && !@mkdir($directory, 0700, true) && !is_dir($directory)) {
