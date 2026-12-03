@@ -26,7 +26,8 @@ function photo_catalog(int $ttl = 300): array
     try {
         $cached = is_file($catalogPath) ? json_decode((string) @file_get_contents($catalogPath), true) : null;
         if (is_array($cached)
-            && isset($cached['generatedAt'], $cached['root'], $cached['items'])
+            && isset($cached['generatedAt'], $cached['root'], $cached['items'], $cached['pairingVersion'])
+            && $cached['pairingVersion'] === 2
             && $cached['root'] === PHOTO_ROOT
             && is_array($cached['items'])
             && (time() - (int) $cached['generatedAt']) < $ttl
@@ -73,6 +74,9 @@ function photo_catalog(int $ttl = 300): array
                 ?: strnatcasecmp($b['name'], $a['name']);
         });
 
+        // Index MOVs by their paired still-image stem and directory. Preserve
+        // the original exact-stem / trailing _HEVC pairing, and also accept
+        // names such as IMG_1155_HEVC-4287796.MOV paired with IMG_1155.HEIC.
         $videoIndex = [];
         foreach ($items as $index => $item) {
             if ($item['extension'] !== 'mov') {
@@ -80,9 +84,16 @@ function photo_catalog(int $ttl = 300): array
             }
             $directoryName = strtolower(dirname($item['path']));
             $stem = strtolower(pathinfo($item['name'], PATHINFO_FILENAME));
-            $stem = preg_replace('/_hevc$/', '', $stem);
-            $videoIndex[$directoryName . '/' . $stem] = $index;
+            $originalPairStem = preg_replace('/_hevc$/', '', $stem);
+            $originalKey = $directoryName . '/' . $originalPairStem;
+            $videoIndex[$originalKey] ??= $index;
+
+            if (preg_match('/^img_(\d{3,})_.+$/i', pathinfo($item['name'], PATHINFO_FILENAME), $match)) {
+                $imageKey = $directoryName . '/img_' . $match[1];
+                $videoIndex[$imageKey] ??= $index;
+            }
         }
+
         $pairedVideos = [];
         foreach ($items as $index => &$item) {
             $item['url'] = 'media.php?path=' . rawurlencode($item['path']);
@@ -102,7 +113,7 @@ function photo_catalog(int $ttl = 300): array
         unset($item);
         $items = array_values(array_filter($items, static fn(array $item, int $index): bool => !isset($pairedVideos[$index]), ARRAY_FILTER_USE_BOTH));
 
-        $encoded = json_encode(['generatedAt' => time(), 'root' => PHOTO_ROOT, 'items' => $items], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+        $encoded = json_encode(['generatedAt' => time(), 'root' => PHOTO_ROOT, 'pairingVersion' => 2, 'items' => $items], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
         if (is_string($encoded)) {
             $temporary = tempnam($directory, '.catalog-');
             if ($temporary !== false) {
